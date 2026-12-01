@@ -1,114 +1,117 @@
-import { Audio } from 'expo-av';
+import { AudioModule, RecordingPresets, setAudioModeAsync, useAudioPlayer, useAudioRecorder, useAudioRecorderState } from 'expo-audio';
 import { useEffect, useState } from 'react';
-import { AccessibilityInfo } from 'react-native';
-import { Button, StyleSheet, Text, TurboModuleRegistry, View } from 'react-native';
+import { AccessibilityInfo, Button, StyleSheet, Text, TurboModuleRegistry, View } from 'react-native';
 import Toast from 'react-native-toast-message';
 
 export default function App() {
 
-const [gravando, setGravando] = useState(false);
 const [permissaoConcedida, setPermissaoConcedida] = useState(false);
-const [audio, setAudio] = useState(null);
-const [gravacao, setGravacao] = useState(null);
+const [uriAudio, setUriAudio] = useState(null);
+
+const gravador = useAudioRecorder(RecordingPresets.HIGH_QUALITY);
+const estadoGravador = useAudioRecorderState(gravador);
+const player = useAudioPlayer(uriAudio || undefined);
+const [mensagem, setMensagem] = useState("");
 
 const exibirMensagem = (msg) => {
-Toast.show({
-  type: "info",
-  text1: msg,
-  props: {
-    accessible: true,
-    accessibilityRole: "alert"
-  }
-});
+setMensagem(msg);
+setTimeout(() => {
+  setMensagem("");
+}, 1000);
 }
 const solicitarPermissaoMicrofone = async () => {
-const {concedida} = await Audio.requestPermissionsAsync();
-setPermissaoConcedida(concedida);
-if(!concedida) {
-exibirMensagem("Para prosseguir, conceda acesso ao microfone");
-}
+try {
+  const resultado = await AudioModule.requestRecordingPermissionsAsync();
 
+  setPermissaoConcedida(resultado.granted);
+
+  if(!resultado.granted) {
+exibirMensagem("Para prosseguir, conceda acesso ao microfone");
+  } // if
+} catch (error) {
+  exibirMensagem("Não foi possível solicitar permissão ao microfone: " + error);
+} // bloco catch
 }
 
 const iniciarGravacao = async  () => {
-try {
-  if(!permissaoConcedida) {
-exibirMensagem("Permissão ao microfone não foi concedida!");
+  try {
+    if(!permissaoConcedida){
+exibirMensagem("permissão ao microfone não foi concedida");
 return;
-  }
+    } // if
 
-// configurações para IOS
-await Audio.setAudioModeAsync({
-  allowsRecordingIOS: true,
-  playsInSilentModeIOS: true
-});
+    await setAudioModeAsync({
+      allowsRecording: true,
+      playsInSilentMode: true
+    });
 
-// criar e iniciar uma nova gravação de áudio
-const novaGravacao = new Audio.Recording();
-
-await novaGravacao.prepareToRecordAsync(Audio.RECORDING_OPTIONS_PRESET_HIGH_QUALITY);
-
-await novaGravacao.startAsync();
-
-setGravacao(novaGravacao);
-
-setGravando(true);
-
-} catch (error) {
-  exibirMensagem("Erro ao iniciar gravação: " +  error);
-}
+    await gravador.prepareToRecordAsync();
+    gravador.record();
+  } catch (error) {
+    exibirMensagem("Erro ao iniciar gravação: " + error);
+  } // catch
 }
 
 const pararGravacao = async () => {
-try {
-  await gravacao.stopAndUnloadAsync();
-  const uri = gravacao.getURI();
-  const {sound} = await Audio.Sound.createAsync({    uri});
+  try {
+    await gravador.stop();
 
-setAudio(sound);
+    const uri = gravador.uri;
 
-setGravacao(null);
-
-setGravando(false);
-
-exibirMensagem("Gravação finalizada. Arquivo salvo em: \n " + uri);
-
-}   catch (error) {
-  exibirMensagem("Erro ao parar gravação: " + error);
-} // bloco catch
+    if(uri) {
+setUriAudio(uri);
+exibirMensagem("Gravação finalizada. Arquivo salvo em: " + uri)
+    } // if
+    else{
+exibirMensagem("O Arquivo da gravação não foi localizado");
+    } // else
+  } catch (error) {
+    exibirMensagem("Erro ao parar gravação: "  + error);
+  } // catch
 } // parar gravação
 
 const playAudio = async () => {
-if(audio) {
-await audio.replayAsync();
-} // if
-else{
-exibirMensagem("Não há áudio a ser reproduzido");
-} // else
+  try {
+    if(!uriAudio) {
+exibirMensagem("Nenhum áudio para ser reproduzido");
+return;
+    }  // if    
+    await player.seekTo(0);
+    player.play();
+  } catch (error) {
+    exibirMensagem("Erro ao reproduzir o áudio: " + error);
+  } // catch
 } // play áudio
 
 useEffect( () => {
 solicitarPermissaoMicrofone();
-return () => {
-if(audio ) {
-audio.unloadAsync();
-}
-
-}
-
+setAudioModeAsync({
+  allowsRecording: true,
+  playsInSilentMode: true
+});
 }, []);
 
   return (
     <View style={styles.container}>
       <Text style={styles.title}> APP Gravador </Text>
+
+{mensagem && (
+  <View role='alert' aria-live='assertive' style={styles.notificacao}> 
+<Text>
+  {mensagem}
+  </Text>  
+</View>
+ ) }
+
 <View style={styles.button}>
-<Button title={gravando ? "Parar Gravação" : "Iniciar Gravação"}
-onPress={gravando ? pararGravacao : iniciarGravacao}
+<Button title={ estadoGravador.isRecording ? "Parar Gravação" : "Iniciar Gravação"}
+onPress={estadoGravador.isRecording ? pararGravacao : iniciarGravacao}
 />
 </View>
 <View style={styles.button}>
 <Button title={"Reproduzir Áudio"}
 onPress={playAudio}
+disabled={!uriAudio}
 />
 </View>
 
@@ -131,5 +134,14 @@ const styles = StyleSheet.create({
   button: {
     margin: 5,
     width: 150
+  },
+  notificacao: {
+    backgroundColor: "lightblue",
+    paddingVertical: 12,
+   paddingHorizontal: 18,
+   borderRadius: 8,
+   margin: 16,
+   elevation: 2,
+   alignSelf: "center"
   }
 });
